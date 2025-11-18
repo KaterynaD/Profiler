@@ -1,0 +1,5 @@
+"base_profile_column_id","compared_profile_column_id","base_profile_name","compared_profile_name","database_name","schema_name","table_name","column_name","data_type","metric_name","base_value","compared_value"
+f688fa8af5f8fbcc10e78438a4ef1a93,da81a1217c1dc6053602e1a5ab0e888a,base,not_null,dev,kdrogaieva,sample1,num_longtail,double precision,pct_nulls,7.0000000000,0.0000000000
+f68ce1700c1bd56268dd7c1cb4148309,ec3209e477d643b2f88c1be880266397,base,not_null,dev,kdrogaieva,sample1,category_5vals,character varying,pct_nulls,6.0000000000,4.3000000000
+f688fa8af5f8fbcc10e78438a4ef1a93,da81a1217c1dc6053602e1a5ab0e888a,base,not_null,dev,kdrogaieva,sample1,num_longtail,double precision,pct_uniqs,93.0000000000,100.0000000000
+e3cfe52d8898782de41b7ff53d53c0be,"19bbb31bf3cdd00587984a43b8a45d7a",base,not_null,dev,kdrogaieva,sample1,event_date,date,pct_uniqs,91.0000000000,92.4700000000

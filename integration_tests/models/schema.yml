@@ -1,0 +1,531 @@
+version: 2
+sources:
+  - name: kdrogaieva
+    tables:
+      - name: sample1
+        description: Data Sample 1.
+        columns:
+          - name: num_longtail
+          - name: int_uniform_1_10
+          - name: uid_string_unique
+          - name: category_5vals
+          - name: event_date
+          - name: flag_active 
+      - name: sample2
+        description: Data Sample 2.      
+        columns:
+          - name: num_longtail
+          - name: int_uniform_1_10
+          - name: uid_string_unique
+          - name: category_5vals
+          - name: event_date
+          - name: flag_active
+      - name: simple_1_table_2_profiles_test_data
+        description: Data to compare profiling of 1 table with 2 profiles in simple_1_table_2_profiles model.
+      - name: full_2_tables_profile_test_data
+        description: Data to compare profiling of 2 tables in full_2_tables_profiles model.
+      - name: where_1_table_profile
+        description: Data to compare profiling of 1 table with where clause in where_1_table_profile model.      
+      - name: sql_statement_profile_test_data   
+        description: Data to compare profiling from SQL statement in sql_statement_profile model.
+      - name : base_to_not_null_comparing_test_data
+        description: Data to compare result of test comparing base and not_null profiles in simple_1_table_2_profiles model.  
+      - name : base_to_not_null_comparing      
+        description: Result of test comparing base and not_null profiles in simple_1_table_2_profiles model.  
+        data_tests:
+          - dbt_utils.equality:
+              compare_model: ref('base_to_null_comparing_test_data')
+              compare_columns:
+                - base_profile_column_id
+                - compared_profile_column_id
+                - base_profile_name
+                - compared_profile_name
+                - table_name
+                - column_name
+                - data_type
+                - metric_name
+                - base_value
+                - compared_value
+              precision: 2
+
+      - name : profile_from_macros_test_data
+        description: Data to compare profiling from create_profile macros run.
+
+      - name : profile_from_macros
+        description: Profile created from create_profile macros run instead of dbt model run. Can be useful if you need to profile data in a different database or schema then target
+        data_tests:
+          - dbt_utils.equality:
+              compare_model: ref('profile_from_macros_test_data')
+              compare_columns:
+                - profile_column_id
+                - profile_name
+                - table_name
+                - column_name
+                - ordinal_position 
+                - data_type 
+                - is_nullable
+                - data_type_category
+                - total_rows
+                - cnt_nulls
+                - pct_nulls
+                - cnt_uniqs
+                - pct_uniqs
+                - num_min
+              precision: 2        
+
+models:
+
+  - name: simple_1_table_2_profiles
+    description: A model that profiles one table from the sample1 source and create 2 profiles with where clause.
+    data_tests:
+      - Profiler.comparing_profiles_test:
+          profile_name_base: 'base'
+          profile_name_compared: 'not_null'
+          metrics:
+            - name: pct_nulls
+              threshold: 1
+            - name: pct_uniqs
+              threshold: 1
+            - name: vc_normalized_shannon_entropy
+              threshold: 1             
+            - name: num_mean
+              threshold: 1
+          config:
+            severity: warn
+            store_failures: true
+            database: dev
+            schema: kdrogaieva            
+            alias: base_to_not_null_comparing
+
+      - dbt_utils.equality:
+          compare_model: ref('simple_1_table_2_profiles_test_data')
+          compare_columns:
+            - profile_column_id
+            - profile_name
+            - profile_limited_to_where_clause
+            - table_name
+            - column_name
+            - ordinal_position 
+            - data_type 
+            - length_or_precision
+            - is_nullable
+            - data_type_category
+            - total_rows
+            - cnt_nulls
+            - pct_nulls
+            - cnt_uniqs
+            - pct_uniqs
+
+          precision: 2
+    columns:
+      # Identity / profile scope
+      - name: profile_column_id
+        description: Unique identifier for the profiled column within a profile (database + schema + table + column + profile_name).
+      - name: profile_name
+        description: Logical name of the profile run (e.g. full, current year, previous year).
+      - name: profile_limited_to_where_clause
+        description: WHERE clause applied when sampling or restricting the data for this profile.
+      - name: profile_limited_to_rows
+        description: Row limit applied when sampling the data for this profile.
+
+      # Source table metadata
+      - name: database_name
+        description: Name of the database where the source table resides.
+      - name: schema_name
+        description: Name of the schema where the source table resides.
+      - name: table_name
+        description: Name of the source table that was profiled.
+      - name: column_name
+        description: Name of the column that was profiled.
+      - name: ordinal_position
+        description: Ordinal position of the column in the source table.
+      - name: data_type
+        description: Raw Redshift data type of the column.
+      - name: length_or_precision
+        description: Length or precision definition for the column (where applicable).
+      - name: is_nullable
+        description: Whether the column is nullable in the source table.
+      - name: column_default
+        description: Default value definition for the column in the source table.
+      - name: data_type_category
+        description: Simplified data type category used by Profiler (numeric, varchar, datetime, other).
+
+      # Core counts and uniqueness
+      - name: total_rows
+        description: Total number of rows considered for this profile (after WHERE and LIMIT).
+      - name: cnt_nulls
+        description: Count of NULL values in the column.
+      - name: pct_nulls
+        description: Percentage of NULL values in the column.
+      - name: cnt_uniqs
+        description: Count of distinct non-NULL values in the column.
+      - name: pct_uniqs
+        description: Percentage of distinct non-NULL values relative to total_rows.
+
+      # Numeric placeholders & distribution (basic)
+      - name: num_cnt_placeholders
+        description: Count of numeric placeholder values (e.g. 0, -1) as defined in placeholders configuration.
+      - name: num_pct_placeholders
+        description: Percentage of numeric placeholder values relative to total_rows.
+      - name: num_min
+        description: Minimum numeric value in the column (excluding NULLs and non-castable values).
+      - name: num_max
+        description: Maximum numeric value in the column (excluding NULLs and non-castable values).
+      - name: num_mean
+        description: Mean (average) of numeric values in the column.
+      - name: num_sd_pop
+        description: Population standard deviation of numeric values in the column.
+
+      # Numeric sign & integer-ness
+      - name: num_cnt_neg
+        description: Count of negative numeric values in the column.
+      - name: num_pct_neg
+        description: Percentage of negative numeric values relative to total_rows.
+      - name: num_cnt_zero
+        description: Count of zero values in the column.
+      - name: num_pct_zero
+        description: Percentage of zero values relative to total_rows.
+      - name: num_cnt_pos
+        description: Count of positive numeric values in the column.
+      - name: num_pct_pos
+        description: Percentage of positive numeric values relative to total_rows.
+      - name: num_cnt_int
+        description: Count of numeric values that are effectively integers (no fractional component).
+      - name: num_pct_int
+        description: Percentage of numeric values that are effectively integers.
+
+      # Numeric distribution & outliers
+      - name: num_sd_samp
+        description: Sample standard deviation of numeric values in the column.
+      - name: num_q1
+        description: First quartile (25th percentile) of numeric values.
+      - name: num_q3
+        description: Third quartile (75th percentile) of numeric values.
+      - name: skewness
+        description: Skewness of the numeric distribution, indicating asymmetry.
+      - name: excess_kurtosis
+        description: Excess kurtosis of the numeric distribution, indicating tail heaviness vs normal.
+      - name: outlier_method
+        description: Outlier detection method chosen for this column (e.g. tukey_iqr or sigma3).
+      - name: outlier_lo
+        description: Lower numeric bound used to classify outliers.
+      - name: outlier_hi
+        description: Upper numeric bound used to classify outliers.
+      - name: num_cnt_outlier
+        description: Count of numeric values flagged as outliers using the chosen method.
+      - name: num_pct_outlier
+        description: Percentage of numeric values flagged as outliers relative to total_rows.
+      - name: num_histogram
+        description: SUPER-typed JSON object storing a 10-bin numeric histogram (Bin1–Bin10) for this column.
+
+      # Varchar placeholders & length
+      - name: vc_cnt_placeholders
+        description: Count of varchar placeholder values (e.g. 'Unknown') as defined in placeholders configuration.
+      - name: vc_pct_placeholders
+        description: Percentage of varchar placeholder values relative to total_rows.
+      - name: vc_min_length
+        description: Minimum string length (in characters) for non-NULL values.
+      - name: vc_max_length
+        description: Maximum string length (in characters) for non-NULL values.
+      - name: vc_avg_length
+        description: Average string length (in characters) for non-NULL values.
+
+      # Varchar whitespace and emptiness
+      - name: vc_cnt_leading_ws
+        description: Count of values with leading whitespace characters.
+      - name: vc_pct_leading_ws
+        description: Percentage of values with leading whitespace.
+      - name: vc_cnt_trailing_ws
+        description: Count of values with trailing whitespace characters.
+      - name: vc_pct_trailing_ws
+        description: Percentage of values with trailing whitespace.
+      - name: vc_cnt_empty_after_trim
+        description: Count of values that become empty strings after trimming whitespace.
+      - name: vc_pct_empty_after_trim
+        description: Percentage of values that become empty after trimming whitespace.
+
+      # Varchar case patterns
+      - name: vc_cnt_lower
+        description: Count of values that are entirely lowercase.
+      - name: vc_pct_lower
+        description: Percentage of values that are entirely lowercase.
+      - name: vc_cnt_upper
+        description: Count of values that are entirely uppercase.
+      - name: vc_pct_upper
+        description: Percentage of values that are entirely uppercase.
+      - name: vc_cnt_mixed
+        description: Count of values with mixed casing.
+      - name: vc_pct_mixed
+        description: Percentage of values with mixed casing.
+
+      # Varchar castability
+      - name: vc_cnt_cast_int
+        description: Count of values that can be safely cast to integer.
+      - name: vc_pct_cast_int
+        description: Percentage of values that can be safely cast to integer.
+      - name: vc_cnt_cast_decimal
+        description: Count of values that can be safely cast to decimal/float.
+      - name: vc_pct_cast_decimal
+        description: Percentage of values that can be safely cast to decimal/float.
+      - name: vc_cnt_cast_date
+        description: Count of values that can be safely cast to DATE.
+      - name: vc_pct_cast_date
+        description: Percentage of values that can be safely cast to DATE.
+      - name: vc_cnt_cast_ts
+        description: Count of values that can be safely cast to TIMESTAMP.
+      - name: vc_pct_cast_ts
+        description: Percentage of values that can be safely cast to TIMESTAMP.
+
+      # Varchar Top-3 and entropy
+      - name: vc_top3_pct
+        description: SUPER-typed JSON object with Top-3 value percentages plus an 'Other_' bucket for this column.
+      - name: vc_shannon_entropy
+        description: Shannon entropy of the value distribution, measuring information content and variability.
+      - name: vc_normalized_shannon_entropy
+        description: Shannon entropy normalized by maximum possible entropy for the number of distinct values.
+
+      # Datetime placeholders and range
+      - name: dt_cnt_placeholders
+        description: Count of datetime placeholder values (e.g. '1900-01-01') as defined in placeholders configuration.
+      - name: dt_pct_placeholders
+        description: Percentage of datetime placeholder values relative to total_rows.
+      - name: dt_min
+        description: Minimum datetime value in the column (as formatted string).
+      - name: dt_max
+        description: Maximum datetime value in the column (as formatted string).
+
+      # Meta
+      - name: remarks
+        description: Free-form remarks or notes about the column or profile.
+      - name: loaddate
+        description: Timestamp when this profile row was loaded into the profiling table.
+  - name: full_2_tables_profiles
+    description: A model that profiles two tables from the sample1 and sample2 sources.
+    data_tests:
+
+
+      - dbt_utils.equality:
+          compare_model: ref('full_2_tables_profile_test_data')
+          compare_columns:
+            - profile_column_id
+            - profile_name
+            - profile_limited_to_rows
+            - table_name
+            - column_name
+            - ordinal_position 
+            - data_type 
+            - length_or_precision
+            - is_nullable
+            - data_type_category
+            - total_rows
+            - cnt_nulls
+            - pct_nulls
+            - cnt_uniqs
+            - pct_uniqs
+            - num_cnt_placeholders
+            - num_pct_placeholders
+            - num_min
+            - num_max
+            - num_mean
+            - num_sd_pop
+            - num_cnt_neg
+            - num_pct_neg
+            - num_cnt_zero
+            - num_pct_zero
+            - num_cnt_pos
+            - num_pct_pos
+            - num_cnt_int
+            - num_pct_int
+            - num_sd_samp
+            - num_q1
+            - num_q3
+            - skewness
+            - excess_kurtosis
+            - outlier_method
+            - outlier_lo
+            - outlier_hi
+            - num_cnt_outlier
+            - num_pct_outlier
+            - vc_cnt_placeholders
+            - vc_pct_placeholders
+            - vc_min_length
+            - vc_max_length
+            - vc_avg_length
+            - vc_cnt_leading_ws
+            - vc_pct_leading_ws
+            - vc_cnt_trailing_ws
+            - vc_pct_trailing_ws
+            - vc_cnt_empty_after_trim
+            - vc_pct_empty_after_trim
+            - vc_cnt_lower
+            - vc_pct_lower
+            - vc_cnt_upper
+            - vc_pct_upper
+            - vc_cnt_mixed
+            - vc_pct_mixed
+            - vc_cnt_cast_int
+            - vc_pct_cast_int
+            - vc_cnt_cast_decimal
+            - vc_pct_cast_decimal
+            - vc_cnt_cast_date
+            - vc_pct_cast_date
+            - vc_cnt_cast_ts
+            - vc_pct_cast_ts
+            - vc_shannon_entropy
+            - vc_normalized_shannon_entropy
+            - dt_cnt_placeholders
+            - dt_pct_placeholders
+          precision: 2
+
+ 
+ 
+
+  - name: limit_1_table_profile
+    description: A model that profiles one tables from sample1 limited to 42 rows.
+    data_tests:
+      - dbt_utils.equality:
+          compare_model: ref('limit_1_table_profile_test_data')
+          compare_columns:
+            - profile_column_id
+            - profile_name
+            - profile_limited_to_rows
+            - table_name
+            - column_name
+            - ordinal_position 
+            - data_type 
+            - length_or_precision
+            - is_nullable
+            - data_type_category
+            - total_rows
+            - cnt_nulls
+            - pct_nulls
+            - cnt_uniqs
+            - pct_uniqs
+            - num_cnt_placeholders
+            - num_pct_placeholders
+            - num_min
+            - num_max
+            - num_mean
+            - num_sd_pop
+            - num_cnt_neg
+            - num_pct_neg
+            - num_cnt_zero
+            - num_pct_zero
+            - num_cnt_pos
+            - num_pct_pos
+            - num_cnt_int
+            - num_pct_int
+            - num_sd_samp
+            - num_q1
+            - num_q3
+            - skewness
+            - excess_kurtosis
+            - outlier_lo
+            - outlier_hi
+            - num_cnt_outlier
+            - num_pct_outlier
+            - vc_cnt_placeholders
+            - vc_pct_placeholders
+            - vc_min_length
+            - vc_max_length
+            - vc_avg_length
+            - vc_cnt_leading_ws
+            - vc_pct_leading_ws
+            - vc_cnt_trailing_ws
+            - vc_pct_trailing_ws
+            - vc_cnt_empty_after_trim
+            - vc_pct_empty_after_trim
+            - vc_cnt_lower
+            - vc_pct_lower
+            - vc_cnt_upper
+            - vc_pct_upper
+            - vc_cnt_mixed
+            - vc_pct_mixed
+            - vc_cnt_cast_int
+            - vc_pct_cast_int
+            - vc_cnt_cast_decimal
+            - vc_pct_cast_decimal
+            - vc_cnt_cast_date
+            - vc_pct_cast_date
+            - vc_cnt_cast_ts
+            - vc_pct_cast_ts
+            - vc_shannon_entropy
+            - vc_normalized_shannon_entropy
+            - dt_cnt_placeholders
+            - dt_pct_placeholders
+          precision: 2
+
+
+  - name: sql_statement_profile
+    description: A model that profiles data from SQL statement.
+    data_tests:
+      - dbt_utils.equality:
+          compare_model: ref('sql_statement_profile_test_data')
+          compare_columns:
+            - profile_column_id
+            - profile_name
+            - profile_limited_to_rows
+            - column_name
+            - ordinal_position 
+            - data_type 
+            - length_or_precision
+            - is_nullable
+            - data_type_category
+            - total_rows
+            - cnt_nulls
+            - pct_nulls
+            - cnt_uniqs
+            - pct_uniqs
+            - num_cnt_placeholders
+            - num_pct_placeholders
+            - num_min
+            - num_max
+            - num_mean
+            - num_sd_pop
+            - num_cnt_neg
+            - num_pct_neg
+            - num_cnt_zero
+            - num_pct_zero
+            - num_cnt_pos
+            - num_pct_pos
+            - num_cnt_int
+            - num_pct_int
+            - num_sd_samp
+            - num_q1
+            - num_q3
+            - skewness
+            - excess_kurtosis
+            - outlier_lo
+            - outlier_hi
+            - num_cnt_outlier
+            - num_pct_outlier
+            - vc_cnt_placeholders
+            - vc_pct_placeholders
+            - vc_min_length
+            - vc_max_length
+            - vc_avg_length
+            - vc_cnt_leading_ws
+            - vc_pct_leading_ws
+            - vc_cnt_trailing_ws
+            - vc_pct_trailing_ws
+            - vc_cnt_empty_after_trim
+            - vc_pct_empty_after_trim
+            - vc_cnt_lower
+            - vc_pct_lower
+            - vc_cnt_upper
+            - vc_pct_upper
+            - vc_cnt_mixed
+            - vc_pct_mixed
+            - vc_cnt_cast_int
+            - vc_pct_cast_int
+            - vc_cnt_cast_decimal
+            - vc_pct_cast_decimal
+            - vc_cnt_cast_date
+            - vc_pct_cast_date
+            - vc_cnt_cast_ts
+            - vc_pct_cast_ts
+            - vc_shannon_entropy
+            - vc_normalized_shannon_entropy
+            - dt_cnt_placeholders
+            - dt_pct_placeholders
+          precision: 2         

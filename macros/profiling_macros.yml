@@ -1,0 +1,502 @@
+version: 2
+
+macros:
+
+  # =====================================================================================
+  # create_profile
+  # =====================================================================================
+  - name: create_profile
+    description: >
+      Orchestrates the full profiling workflow for a table or SQL query.
+      Materializes a temporary profiling dataset, identifies column categories,
+      computes core stats, outliers, numeric distributions, and Top-3/entropy,
+      and writes all results into a profiling table. Supports batching,
+      include/exclude lists, placeholders, SQL-to-profile mode, and
+      materialization-aware execution.
+    arguments:
+      - name: schema_name
+        type: string
+        description: Schema of the table to profile.
+      - name: table_name
+        type: string
+        description: Table to profile (ignored if SQL_to_Profile is provided).
+      - name: database_name
+        type: string
+        description: Optional database name; defaults to target.database.
+      - name: profile_name
+        type: string
+        description: Optional logical name for the profile.
+      - name: profiles_db
+        type: string
+        description: Database containing the profiling results table.
+      - name: profiles_schema
+        type: string
+        description: Schema containing the profiling results table.
+      - name: profiles_table
+        type: string
+        description: Name of the profiling results table.
+      - name: include_columns
+        type: list
+        description: Columns to include (others excluded).
+      - name: exclude_columns
+        type: list
+        description: Columns to exclude from profiling.
+      - name: include_stats_numeric
+        type: list
+        description: Numeric stats to compute.
+      - name: exclude_stats_numeric
+        type: list
+        description: Numeric stats to skip.
+      - name: include_stats_varchar
+        type: list
+        description: Varchar stats to compute.
+      - name: exclude_stats_varchar
+        type: list
+        description: Varchar stats to skip.
+      - name: include_stats_datetime
+        type: list
+        description: Date/time stats to compute.
+      - name: exclude_stats_datetime
+        type: list
+        description: Date/time stats to skip.
+      - name: num_outliers_columns
+        type: list
+        description: List of numeric columns for outlier detection.
+      - name: num_distribution_columns
+        type: list
+        description: List of numeric columns for histogram distribution.
+      - name: vc_top3_columns
+        type: list
+        description: List of varchar columns for Top-3 value and entropy analysis.
+      - name: placeholders
+        type: dict
+        description: Placeholder values for numeric, text, and date types.
+      - name: where_clause
+        type: string
+        description: Optional WHERE clause defining which rows to profile.
+      - name: row_limit
+        type: integer
+        description: Optional LIMIT for sample profiling.
+      - name: max_columns_per_batch
+        type: integer
+        description: Maximum columns to process per batch.
+      - name: auto_for_top3_num_unq_val
+        type: integer
+        description: Maximum distinct values to enable Top-3 automatically.
+      - name: loaddate
+        type: timestamp
+        description: Load timestamp to store in profile rows.
+      - name: invocated_from_materialization
+        type: string
+        description: Y when executed from a materialization, else N.
+      - name: SQL_to_Profile
+        type: string
+        description: SQL query to profile instead of a table.
+
+  # =====================================================================================
+  # sql_in_list_str
+  # =====================================================================================
+  - name: sql_in_list_str
+    description: >
+      Convert a list of values into a comma-separated, single-quoted,
+      lower-cased SQL list for use in IN (...) expressions.
+    arguments:
+      - name: values
+        type: list
+        description: List of values to convert.
+
+  # =====================================================================================
+  # get_columns_categories
+  # =====================================================================================
+  - name: get_columns_categories
+    description: >
+      Returns a table of (column_name, data_type_category) for all physical
+      columns in a Redshift table. Assigns simplified categories:
+      numeric / varchar / date / other. Applies include/exclude filters.
+    arguments:
+      - name: database_name
+        type: string
+        description: Database of the table.
+      - name: schema_name
+        type: string
+        description: Schema of the table.
+      - name: table_name
+        type: string
+        description: Table name.
+      - name: include_columns
+        type: list
+        description: Columns to include (optional).
+      - name: exclude_columns
+        type: list
+        description: Columns to exclude (optional).
+
+  # =====================================================================================
+  # create_temp_table
+  # =====================================================================================
+  - name: create_temp_table
+    description: >
+      Materializes a temporary table from an existing table,
+      applying optional WHERE and LIMIT clauses. Used for profiling.
+    arguments:
+      - name: temp_table_name
+        type: string
+        description: Name of the temp table to create.
+      - name: columns
+        type: list
+        description: List of (column_name, category) tuples.
+      - name: database_name
+        type: string
+        description: Database of the source table.
+      - name: schema_name
+        type: string
+        description: Schema of the source table.
+      - name: table_name
+        type: string
+        description: Source table name.
+      - name: where_clause
+        type: string
+        description: Optional WHERE clause.
+      - name: row_limit
+        type: integer
+        description: Optional LIMIT.
+
+  # =====================================================================================
+  # create_temp_table_from_SQL
+  # =====================================================================================
+  - name: create_temp_table_from_SQL
+    description: >
+      Materializes a temporary table from a SQL query and returns the schema
+      in which Redshift placed the temp table.
+    arguments:
+      - name: temp_table_name
+        type: string
+        description: Temporary table to create.
+      - name: SQL_to_Profile
+        type: string
+        description: SQL query to profile.
+
+  # =====================================================================================
+  # drop_temp_table
+  # =====================================================================================
+  - name: drop_temp_table
+    description: >
+      Drop a temporary or regular table if it exists.
+    arguments:
+      - name: temp_table_name
+        type: string
+        description: Table to drop.
+
+  # =====================================================================================
+  # delete_profile
+  # =====================================================================================
+  - name: delete_profile
+    description: >
+      Deletes prior profile rows for (database_name, schema_name, table_name, profile_name)
+      before inserting new profiling results.
+    arguments:
+      - name: profiles_db
+        type: string
+        description: Database of the profiles table.
+      - name: profiles_schema
+        type: string
+        description: Schema of the profiles table.
+      - name: profiles_table
+        type: string
+        description: Name of the profiles table.
+      - name: database_name
+        type: string
+        description: Source database.
+      - name: schema_name
+        type: string
+        description: Source schema.
+      - name: table_name
+        type: string
+        description: Source table.
+      - name: profile_name
+        type: string
+        description: Profile name to delete.
+
+  # =====================================================================================
+  # clean_up_profiling_table
+  # =====================================================================================
+  - name: clean_up_profiling_table
+    description: >
+      Removes placeholder rows created by materialization bootstrap where
+      profile_name IS NULL.
+    arguments:
+      - name: profiles_db
+        type: string
+        description: Database of the profiles table.
+      - name: profiles_schema
+        type: string
+        description: Schema of the profiles table.
+      - name: profiles_table
+        type: string
+        description: Table name.
+
+  # =====================================================================================
+  # profiling_columns_core
+  # =====================================================================================
+  - name: profiling_columns_core
+    description: >
+      Computes core profiling statistics (counts, unique counts, nulls,
+      basic numeric stats, varchar characteristics, date stats) for all columns
+      in batches and inserts one row per column into the profiling table.
+    arguments:
+      - name: batches
+        type: list
+        description: List of column batches to process.
+      - name: temp_table_name
+        type: string
+        description: Name of the prepared temp table.
+      - name: profiles_db
+        type: string
+        description: Database of profiling table.
+      - name: profiles_schema
+        type: string
+        description: Schema of profiling table.
+      - name: profiles_table
+        type: string
+        description: Profiling table.
+      - name: database_name
+        type: string
+        description: Source database.
+      - name: schema_name
+        type: string
+        description: Source schema.
+      - name: table_name
+        type: string
+        description: Source table.
+      - name: profile_name
+        type: string
+        description: Profile name.
+      - name: where_clause
+        type: string
+        description: WHERE clause used to build temp table.
+      - name: row_limit
+        type: integer
+        description: LIMIT used to build temp table.
+      - name: include_stats_numeric
+        type: list
+        description: Numeric stats to compute.
+      - name: exclude_stats_numeric
+        type: list
+        description: Numeric stats to skip.
+      - name: include_stats_varchar
+        type: list
+        description: Varchar stats to compute.
+      - name: exclude_stats_varchar
+        type: list
+        description: Varchar stats to skip.
+      - name: include_stats_datetime
+        type: list
+        description: Date/time stats to compute.
+      - name: exclude_stats_datetime
+        type: list
+        description: Date/time stats to skip.
+      - name: placeholder_numeric
+        type: number
+        description: Placeholder numeric value.
+      - name: placeholder_text
+        type: string
+        description: Placeholder text value.
+      - name: placeholder_date
+        type: string
+        description: Placeholder date value.
+      - name: loaddate
+        type: timestamp
+        description: Load timestamp.
+
+  # =====================================================================================
+  # profiling_outliers
+  # =====================================================================================
+  - name: profiling_outliers
+    description: >
+      Computes numeric outlier metrics per column using sample standard deviation,
+      percentiles, Tukey IQR or 3-sigma selection, and updates the profiling table
+      with outlier counts, bounds, and shape statistics.
+    arguments:
+      - name: num_outliers_columns
+        type: list
+        description: Columns to analyze for outliers.
+      - name: columns_categories
+        type: list
+        description: List of (column, category) tuples.
+      - name: temp_table_name
+        type: string
+        description: Temp table containing profiled dataset.
+      - name: profiles_db
+        type: string
+        description: Database of profiling table.
+      - name: profiles_schema
+        type: string
+        description: Schema of profiling table.
+      - name: profiles_table
+        type: string
+        description: Profiling table.
+      - name: schema_name
+        type: string
+        description: Source schema.
+      - name: table_name
+        type: string
+        description: Source table.
+      - name: profile_name
+        type: string
+        description: Profile name.
+
+  # =====================================================================================
+  # profiling_distribution
+  # =====================================================================================
+  - name: profiling_distribution
+    description: >
+      Computes 10-bin numeric histograms using 5th–95th percentile clipping,
+      producing a SUPER JSON object {"Bin1":..., "Bin10":...} and updating the
+      profiling table.
+    arguments:
+      - name: num_distribution_columns
+        type: list
+        description: Numeric columns for histogram distribution.
+      - name: columns_categories
+        type: list
+        description: (column, category) list to validate numeric columns.
+      - name: temp_table_name
+        type: string
+        description: Temp table containing profiled dataset.
+      - name: profiles_db
+        type: string
+        description: Database of profiling table.
+      - name: profiles_schema
+        type: string
+        description: Schema of profiling table.
+      - name: profiles_table
+        type: string
+        description: Profiling table.
+      - name: schema_name
+        type: string
+        description: Source schema.
+      - name: table_name
+        type: string
+        description: Source table.
+      - name: profile_name
+        type: string
+        description: Profile name.
+
+  # =====================================================================================
+  # profiling_top3_shannon_entropy
+  # =====================================================================================
+  - name: profiling_top3_shannon_entropy
+    description: >
+      Computes Top-3 value percentages, “Other_” bucket, Shannon entropy, and
+      normalized entropy for selected varchar columns, updating the profiling table.
+      Supports modes: explicit list, all varchar columns, and auto-selection based
+      on distinct value count.
+    arguments:
+      - name: vc_top3_columns
+        type: list
+        description: Columns to compute Top-3/entropy for.
+      - name: columns_categories
+        type: list
+        description: (column, category) list to validate varchar columns.
+      - name: temp_table_name
+        type: string
+        description: Temp table containing profiled data.
+      - name: profiles_db
+        type: string
+        description: Database of profiling table.
+      - name: profiles_schema
+        type: string
+        description: Schema of profiling table.
+      - name: profiles_table
+        type: string
+        description: Profiling table.
+      - name: schema_name
+        type: string
+        description: Source schema.
+      - name: table_name
+        type: string
+        description: Source table.
+      - name: profile_name
+        type: string
+        description: Profile name.
+      - name: auto_for_top3_num_unq_val
+        type: integer
+        description: Maximum distinct count to auto-enable Top-3.
+
+  # =====================================================================================
+  # profiling_table_template
+  # =====================================================================================
+  - name: profiling_table_template
+    description: >
+      Returns a SELECT producing a single empty row with all NULLs cast to the
+      exact schema of the profiling table. Used for bootstrap creation and type-safe
+      UNION operations. Does not execute any SQL.
+    arguments: []
+
+  # =====================================================================================
+  # create_table_for_profile
+  # =====================================================================================
+  - name: create_table_for_profile
+    description: >
+      Ensures that the profiling table exists. If missing, creates the full schema
+      (core stats, outliers, distributions, Top-3/entropy fields, metadata), sets
+      DISTSTYLE ALL, and adds PRIMARY KEY on profile_column_id.
+    arguments:
+      - name: profiles_db
+        type: string
+        description: Database containing the profiling table.
+      - name: profiles_schema
+        type: string
+        description: Schema containing the profiling table.
+      - name: profiles_table
+        type: string
+        description: Profiling table name.
+
+  # =====================================================================================
+  # profiling materialization
+  # =====================================================================================
+  - name: profiling
+    description: >
+      A dbt materialization that runs profiling against tables, lists of tables,
+      or SQL models. Ensures profiling table exists or creates it, invokes create_profile with
+      materialization-aware settings, applies hooks and grants, and commits
+      profiling results.
+    arguments:
+      - name: config
+        type: dict
+        description: >
+          dbt model config controlling profiling behavior, including table_name,
+          profile_tables, stats inclusion, placeholders, where/limit, and SQL-to-profile mode.
+
+  # =====================================================================================
+  # comparing_profiles_test
+  # =====================================================================================
+  - name: comparing_profiles_test
+    description: >
+      Test that compares two profile snapshots (base vs compared) for a list of
+      metrics. Emits failures where metric differences exceed thresholds.
+      Supports pct metrics (absolute difference) and numeric metrics
+      (relative difference).
+    arguments:
+      - name: model
+        type: relation
+        description: Profiling table to compare.
+      - name: database_name
+        type: string
+        description: Optional source database filter.
+      - name: schema_name
+        type: string
+        description: Optional schema filter.
+      - name: table_name
+        type: string
+        description: Optional table filter.
+      - name: profile_name_base
+        type: string
+        description: Baseline profile name.
+      - name: profile_name_compared
+        type: string
+        description: Profile name to compare against.
+      - name: metrics
+        type: list
+        description: >
+          List of dicts: {name: metric_name, threshold: numeric_value}.
+          Each produces a separate SELECT and is UNION ALL’d.
